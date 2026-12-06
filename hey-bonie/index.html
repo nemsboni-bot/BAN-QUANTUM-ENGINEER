@@ -123,9 +123,15 @@ function login(pin){
   call({ action: 'login', pin: pin }).then(function(d){
     if (!d.ok){ $('lerr').textContent = d.error; store('hb_pin', null); $('login').classList.remove('hidden'); $('appv').classList.add('hidden'); return; }
     S.pin = pin; store('hb_pin', pin); $('lerr').textContent = ''; showApp(d);
+    autoStart();
   }).catch(function(){ $('lerr').textContent = 'No connection to the app. Check your internet and try again.'; });
 }
 function logout(){ if (on) toggle(); store('hb_pin', null); S.pin = ''; $('pin').value = ''; $('appv').classList.add('hidden'); $('login').classList.remove('hidden'); $('who').textContent = 'Thermaprime Rigs · voice assistant'; }
+/* after the first time the mic is allowed, Bonie starts listening by herself when the page opens */
+function autoStart(){
+  if (on || !SR || !navigator.permissions || !navigator.permissions.query) return;
+  navigator.permissions.query({ name: 'microphone' }).then(function(p){ if (p.state === 'granted' && !on) toggle(); }).catch(function(){});
+}
 S.rig = recall('hb_rig') || 'r7';
 if (recall('hb_pin')) login(recall('hb_pin'));
 
