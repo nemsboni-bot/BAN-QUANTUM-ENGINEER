@@ -77,10 +77,13 @@
   <div class="card">
     <small>TRY SAYING</small>
     <ul>
-      <li>"Hey Bonie, what is the update of the Rig 7 DDR?"</li>
-      <li>"Hey Bonie, tubular status for Rig 7"</li>
-      <li>"Hi Bonie, how many people on Rig 1?"</li>
-      <li>"Hey Bonie" … (wait for the beep) … "Rig 3 update"</li>
+      <li>"Hey Bonie, what is the update of the Rig 7 DDR?" … then "How about Rig 3?"</li>
+      <li>"Hi Bonie, what was the DDR yesterday?" / "…on December 3?"</li>
+      <li>"Hey Bonie, what is the weight on bit?" / "…the pressure?"</li>
+      <li>"Hey Bonie, when is the next casing point?" / "Are we behind schedule?"</li>
+      <li>"Hey Bonie, downtime this month" / "What bit are we using?"</li>
+      <li>"Hey Bonie, budget status" / "fuel" / "crane status" / "any red flags?"</li>
+      <li>"Hey Bonie, help" — hear everything she knows</li>
     </ul>
   </div>
   <div class="row"><button class="btn sec" onclick="logout()">Sign out</button></div>
@@ -101,7 +104,7 @@ function setState(cls, text, hint){ $('orb').className = cls; $('state').textCon
 
 /* ---------- live answers from the app ---------- */
 var API = 'https://script.google.com/macros/s/AKfycbwf2tjZ91Z_8VJ_4csadt5zJ0glMAvDS27v0GyPMrhDUhmEYc6xDqApChYEf_rP9Rde/exec';
-var S = { pin: '', rig: 'r7', rigs: [] };
+var S = { pin: '', rig: 'r7', rigs: [], ctx: {}, ctxAt: 0 };
 function store(k, v){ try{ v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); }catch(e){} }
 function recall(k){ try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
 function call(body){
@@ -186,7 +189,10 @@ function handle(text){
 function reply(q){
   setState('think', 'Checking the app…');
   if (/^\s*(thank you|thanks)/i.test(q)){ $('ans').textContent = 'You are welcome, Engineer.'; return speak('You are welcome, Engineer.'); }
-  call({ pin: S.pin, text: q, rig: S.rig }).then(function(d){
+  // follow-ups ("how about Rig 3?") use the last answer's topic, rig and date for 3 minutes
+  var ctx = (Date.now() - (S.ctxAt || 0) < 180000) ? S.ctx : {};
+  call({ pin: S.pin, text: q, rig: S.rig, ctx: ctx }).then(function(d){
+    if (d.ok){ S.ctx = { topic: d.topic, rig: d.rig, date: d.date }; S.ctxAt = Date.now(); }
     var a = d.ok ? d.text : d.error;
     $('ans').textContent = a; speak(a);
   }).catch(function(){
