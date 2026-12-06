@@ -86,6 +86,20 @@
       <li>"Hey Bonie, help" — hear everything she knows</li>
     </ul>
   </div>
+  <div class="card">
+    <small>ACCENT — PICK THE ONE BONIE UNDERSTANDS BEST</small>
+    <div class="rigs" id="langs" style="justify-content:flex-start">
+      <button data-l="en-PH" onclick="setLang('en-PH')">English (Philippines)</button>
+      <button data-l="en-US" onclick="setLang('en-US')">English (US)</button>
+      <button data-l="fil-PH" onclick="setLang('fil-PH')">Taglish</button>
+    </div>
+    <ul>
+      <li>Hold the phone about an arm's length away, mic end toward you.</li>
+      <li>Watch the HEARD box: if words appear while you talk, Bonie is hearing you.</li>
+      <li>After an answer you have 10 seconds to ask a follow-up without saying "Hey Bonie".</li>
+      <li>You can also say just "Bonie, …".</li>
+    </ul>
+  </div>
   <div class="row"><button class="btn sec" onclick="logout()">Sign out</button></div>
   </div>
   <div class="foot">Answers come live from the Thermaprime Rigs app, with your own access rights. Keep the screen on.</div>
@@ -94,8 +108,14 @@
 <script>
 /* ---------- settings ---------- */
 // Ways the phone may write "Bonie" when it hears it
-var WAKE = /\b(hey|hi|hii|high|hai|hay|okay|ok)[\s,.!]*(bonie|bonnie|boni|bony|bonny|bunny|boney|bunie|bonnie's|bonie's|ronnie|connie|bonita)\b/i;
-var AWAKE_SECS = 8;            // after "Hey Bonie" alone, Bonie waits this long for the question
+// Ways the phone may write "Bonie" (it often mishears names, especially when spoken softly)
+// Ways the phone may write "Bonie" (it often mishears names, especially when spoken softly).
+// Close spellings work on their own ("Bonie, …"); look-alike words only count after hey / hi.
+var NAME_OK   = '(?:bonie|bonnie|boni|bony|bonny|boney|buni|bunie|bonee|bonney|boonie|bunni|bonnie\'s|bonie\'s)';
+var NAME_WEAK = '(?:bunny|bunnie|ronnie|connie|bonita|pony|johnny|money)';
+var WAKE = new RegExp('\\b(?:(?:hey|hi|hii|high|hai|hay|hei|ey|okay|ok|hello)[\\s,.!]*(?:' + NAME_OK + '|' + NAME_WEAK + ')|' + NAME_OK + ')\\b', 'i');
+var AWAKE_SECS = 12;           // after "Hey Bonie" alone, Bonie waits this long for the question
+var FOLLOW_SECS = 10;          // after an answer, Bonie keeps listening this long for a follow-up without "Hey Bonie"
 
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 var rec = null, on = false, awakeUntil = 0, talking = false, wakeLock = null;
@@ -104,7 +124,7 @@ function setState(cls, text, hint){ $('orb').className = cls; $('state').textCon
 
 /* ---------- live answers from the app ---------- */
 var API = 'https://script.google.com/macros/s/AKfycbwf2tjZ91Z_8VJ_4csadt5zJ0glMAvDS27v0GyPMrhDUhmEYc6xDqApChYEf_rP9Rde/exec';
-var S = { pin: '', rig: 'r7', rigs: [], ctx: {}, ctxAt: 0 };
+var S = { pin: '', rig: 'r7', rigs: [], ctx: {}, ctxAt: 0, lang: 'en-PH' };
 function store(k, v){ try{ v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); }catch(e){} }
 function recall(k){ try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
 function call(body){
@@ -116,7 +136,7 @@ function showApp(d){
   $('who').textContent = 'Signed in as ' + d.name;
   $('rigs').innerHTML = S.rigs.map(function(r){ return '<button data-k="' + r.key + '">' + r.name + '</button>'; }).join('');
   [].forEach.call($('rigs').children, function(b){ b.onclick = function(){ S.rig = b.dataset.k; store('hb_rig', S.rig); paintRigs(); }; });
-  paintRigs();
+  paintRigs(); paintLang();
   $('login').classList.add('hidden'); $('appv').classList.remove('hidden');
 }
 function paintRigs(){ [].forEach.call($('rigs').children, function(b){ b.classList.toggle('on', b.dataset.k === S.rig); }); }
@@ -136,6 +156,9 @@ function autoStart(){
   navigator.permissions.query({ name: 'microphone' }).then(function(p){ if (p.state === 'granted' && !on) toggle(); }).catch(function(){});
 }
 S.rig = recall('hb_rig') || 'r7';
+S.lang = recall('hb_lang') || 'en-PH';
+function setLang(v){ S.lang = v; store('hb_lang', v); paintLang(); if (on) startRec(); }
+function paintLang(){ [].forEach.call(document.querySelectorAll('#langs button'), function(b){ b.classList.toggle('on', b.dataset.l === S.lang); }); }
 if (recall('hb_pin')) login(recall('hb_pin'));
 
 /* ---------- voice out (female voice when the phone has one) ---------- */
@@ -173,18 +196,28 @@ function beep(){
 }
 
 /* ---------- listening loop ---------- */
-function handle(text){
+function handle(alts){
+  var text = alts[0], now = Date.now();
   $('heard').textContent = text;
-  var m = WAKE.exec(text), now = Date.now();
-  if (m){
-    var q = text.slice(m.index + m[0].length).replace(/^[\s,.!?]+/, '');
-    if (q.length > 3) return reply(q);
-    awakeUntil = now + AWAKE_SECS * 1000; beep();
-    setState('awake', 'Yes? I\'m listening…', 'Ask your question now');
-    return;
+  // look for the wake word in every guess the phone made, not only the first
+  for (var i = 0; i < alts.length; i++){
+    var m = WAKE.exec(alts[i]);
+    if (m){
+      var q = alts[i].slice(m.index + m[0].length).replace(/^[\s,.!?]+/, '');
+      if (q.length > 3) return reply(q);
+      awakeUntil = now + AWAKE_SECS * 1000; beep();
+      setState('awake', 'Yes? I\'m listening…', 'Ask your question now');
+      return;
+    }
   }
   if (now < awakeUntil){ awakeUntil = 0; return reply(text); }
   // anything without "Hey Bonie" is ignored
+}
+function heardLive(text){                 // shows what Bonie is catching while you speak
+  $('heard').textContent = text + ' …';
+  if (Date.now() >= awakeUntil && WAKE.test(text) && $('orb').className === 'listen'){
+    setState('awake', 'Yes? I\'m listening…', 'Keep talking');
+  }
 }
 function reply(q){
   setState('think', 'Checking the app…');
@@ -194,31 +227,44 @@ function reply(q){
   call({ pin: S.pin, text: q, rig: S.rig, ctx: ctx }).then(function(d){
     if (d.ok){ S.ctx = { topic: d.topic, rig: d.rig, date: d.date }; S.ctxAt = Date.now(); }
     var a = d.ok ? d.text : d.error;
-    $('ans').textContent = a; speak(a);
+    $('ans').textContent = a;
+    speak(a, function(){ awakeUntil = Date.now() + FOLLOW_SECS * 1000; setState('awake', 'Anything else?', 'Ask a follow-up, no need to say Hey Bonie'); });
   }).catch(function(){
     var a = 'Sorry, I could not reach the app. Please check your internet.';
     $('ans').textContent = a; speak(a);
   });
 }
 
+var errCount = 0;
 function startRec(){
   if (!SR || !on || talking) return;
   try{ rec && rec.abort(); }catch(e){}
-  rec = new SR(); rec.lang = 'en-US'; rec.continuous = true; rec.interimResults = false; rec.maxAlternatives = 1;
+  rec = new SR(); rec.lang = S.lang || 'en-PH'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 5;
   rec.onresult = function(e){
-    for (var i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) handle(e.results[i][0].transcript.trim());
+    errCount = 0;
+    for (var i = e.resultIndex; i < e.results.length; i++){
+      var r = e.results[i];
+      if (r.isFinal){
+        var alts = []; for (var j = 0; j < r.length; j++) if (r[j].transcript.trim()) alts.push(r[j].transcript.trim());
+        if (alts.length) handle(alts);
+      } else heardLive(r[0].transcript.trim());
+    }
   };
   rec.onerror = function(e){
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed'){
       on = false; setState('idle', 'Microphone blocked', 'Allow the microphone for this page in the browser settings, then tap again.');
+      return;
     }
+    errCount++;                                // no-speech, network, audio-capture: just listen again
+    if (e.error === 'audio-capture') $('hint').textContent = 'Microphone busy. Close other apps using the mic.';
+    if (e.error === 'network') $('hint').textContent = 'Voice needs internet. Reconnecting…';
   };
-  rec.onend = function(){ if (on && !talking) setTimeout(startRec, 300); };   // phones stop after silence — start again
+  rec.onend = function(){ if (on && !talking) setTimeout(startRec, errCount > 3 ? 1000 : 80); };   // phones stop after silence — start again at once
   try{ rec.start(); }catch(e){}
   if (Date.now() >= awakeUntil) setState('listen', 'Listening for "Hey Bonie"', 'Say "Hey Bonie" then your question');
 }
 function pauseListening(){ try{ rec && rec.abort(); }catch(e){} }
-function resumeListening(){ if (on && !talking) setTimeout(startRec, 400); }
+function resumeListening(){ if (on && !talking) setTimeout(startRec, 150); }
 
 async function keepScreenOn(){ try{ if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); }catch(e){} }
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible' && on){ keepScreenOn(); startRec(); } });
