@@ -87,6 +87,11 @@
     </ul>
   </div>
   <div class="card">
+    <small>BONIE'S VOICE</small>
+    <div class="rigs" id="voices" style="justify-content:flex-start;margin-bottom:12px">
+      <button data-v="bonie" onclick="setVoice('bonie')">Bonie (female)</button>
+      <button data-v="assistant" onclick="setVoice('assistant')">Assistant (British male)</button>
+    </div>
     <small>ACCENT — PICK THE ONE BONIE UNDERSTANDS BEST</small>
     <div class="rigs" id="langs" style="justify-content:flex-start">
       <button data-l="en-PH" onclick="setLang('en-PH')">English (Philippines)</button>
@@ -124,7 +129,7 @@ function setState(cls, text, hint){ $('orb').className = cls; $('state').textCon
 
 /* ---------- live answers from the app ---------- */
 var API = 'https://script.google.com/macros/s/AKfycbwf2tjZ91Z_8VJ_4csadt5zJ0glMAvDS27v0GyPMrhDUhmEYc6xDqApChYEf_rP9Rde/exec';
-var S = { pin: '', rig: 'r7', rigs: [], ctx: {}, ctxAt: 0, lang: 'en-PH' };
+var S = { pin: '', rig: 'r7', rigs: [], ctx: {}, ctxAt: 0, lang: 'en-PH', voice: 'bonie' };
 function store(k, v){ try{ v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); }catch(e){} }
 function recall(k){ try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
 function call(body){
@@ -136,7 +141,7 @@ function showApp(d){
   $('who').textContent = 'Signed in as ' + d.name;
   $('rigs').innerHTML = S.rigs.map(function(r){ return '<button data-k="' + r.key + '">' + r.name + '</button>'; }).join('');
   [].forEach.call($('rigs').children, function(b){ b.onclick = function(){ S.rig = b.dataset.k; store('hb_rig', S.rig); paintRigs(); }; });
-  paintRigs(); paintLang();
+  paintRigs(); paintLang(); paintVoice();
   $('login').classList.add('hidden'); $('appv').classList.remove('hidden');
 }
 function paintRigs(){ [].forEach.call($('rigs').children, function(b){ b.classList.toggle('on', b.dataset.k === S.rig); }); }
@@ -157,32 +162,60 @@ function autoStart(){
 }
 S.rig = recall('hb_rig') || 'r7';
 S.lang = recall('hb_lang') || 'en-PH';
+S.voice = recall('hb_voice') || 'bonie';
 function setLang(v){ S.lang = v; store('hb_lang', v); paintLang(); if (on) startRec(); }
 function paintLang(){ [].forEach.call(document.querySelectorAll('#langs button'), function(b){ b.classList.toggle('on', b.dataset.l === S.lang); }); }
 if (recall('hb_pin')) login(recall('hb_pin'));
 
 /* ---------- voice out (female voice when the phone has one) ---------- */
+/* Two voice styles. "Assistant" = calm British male, slightly lower and slower (a generic
+   butler-style AI voice; the phone can only use the voices installed on it). */
+var VOICES = {
+  bonie:     { lang: 'en-US', rate: 1.0,  pitch: 1.05, re: /female|zira|samantha|karen|tessa|susan|victoria|fiona|serena|google us english|en-us-x-(sfg|tpc|iob|iog)/i, langRe: /^en/i },
+  assistant: { lang: 'en-GB', rate: 0.95, pitch: 0.85, re: /uk english male|daniel|arthur|george|oliver|ryan|malcolm|en-gb-x-(rjs|gbd|gbc)|\bmale\b/i, langRe: /^en[-_]gb/i }
+};
 function pickVoice(){
+  var V = VOICES[S.voice] || VOICES.bonie;
   var vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
+  var sameLang = vs.filter(function(v){ return V.langRe.test(v.lang); });
   var en = vs.filter(function(v){ return /^en/i.test(v.lang); });
-  return en.filter(function(v){ return /female|zira|samantha|karen|tessa|susan|victoria|fiona|serena|google us english|en-us-x-(sfg|tpc|iob|iog)/i.test(v.name); })[0] || en[0] || null;
+  return sameLang.filter(function(v){ return V.re.test(v.name) && !(S.voice === 'assistant' && /female/i.test(v.name)); })[0] || sameLang[0] || en[0] || null;
 }
-function speak(text, done){
+/* keep = add to what is already being said (used for "one moment…" then the answer) */
+var speakGen = 0, speakLeft = 0;              // counts lines still to be said, so the mic comes back only after the last one
+function speak(text, done, keep){
   if (!window.speechSynthesis){ done && done(); return; }
-  speechSynthesis.cancel();
+  if (!keep || !talking){ speechSynthesis.cancel(); speakGen++; speakLeft = 0; }
+  var gen = speakGen; speakLeft++;
   talking = true;
   pauseListening();                                     // so Bonie does not hear herself
   setState('talk', 'Bonie is talking…');
+  var V = VOICES[S.voice] || VOICES.bonie;
   var parts = String(text).match(/[^.!?]+[.!?]*/g) || [text], v = pickVoice();
   parts.forEach(function(p, i){
-    var u = new SpeechSynthesisUtterance(p.trim()); u.lang = 'en-US'; u.rate = 1; u.pitch = 1.05;
+    var u = new SpeechSynthesisUtterance(p.trim()); u.lang = V.lang; u.rate = V.rate; u.pitch = V.pitch;
     if (v) u.voice = v;
-    if (i === parts.length - 1) u.onend = u.onerror = function(){ talking = false; done && done(); resumeListening(); };
+    if (i === parts.length - 1) u.onend = u.onerror = function(){
+      if (gen !== speakGen) return;                     // stopped or replaced
+      done && done();
+      if (--speakLeft > 0) return;                      // more is queued
+      talking = false; if (!waiting) resumeListening();
+    };
     speechSynthesis.speak(u);
   });
 }
-function stopTalk(){ try{ speechSynthesis.cancel(); }catch(e){} talking = false; resumeListening(); }
-function testVoice(){ speak('Hi, I am Bonie, your Thermaprime rig assistant.'); }
+/* short "I got your question" lines, said at once while the app looks up the answer */
+var ACKS = ['One moment, Engineer. Checking the app.', 'Got it. Let me check.', 'Okay, searching now. Please wait a moment.',
+            'Right away. Pulling up the latest data.', 'Understood. Give me a second.', 'Checking that for you now.'];
+var waiting = false, lastAck = -1;
+function ack(){
+  var i; do { i = Math.floor(Math.random() * ACKS.length); } while (i === lastAck && ACKS.length > 1);
+  lastAck = i; $('ans').textContent = ACKS[i]; speak(ACKS[i]);
+}
+function stopTalk(){ speakGen++; speakLeft = 0; try{ speechSynthesis.cancel(); }catch(e){} talking = false; waiting = false; resumeListening(); }
+function testVoice(){ speak(S.voice === 'assistant' ? 'Good day, Engineer. All rig systems are online. How may I help?' : 'Hi, I am Bonie, your Thermaprime rig assistant.'); }
+function setVoice(v){ S.voice = v; store('hb_voice', v); paintVoice(); testVoice(); }
+function paintVoice(){ [].forEach.call(document.querySelectorAll('#voices button'), function(b){ b.classList.toggle('on', b.dataset.v === S.voice); }); }
 if (window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = function(){}; }
 
 /* ---------- beep when Bonie wakes up ---------- */
@@ -222,16 +255,18 @@ function heardLive(text){                 // shows what Bonie is catching while 
 function reply(q){
   setState('think', 'Checking the app…');
   if (/^\s*(thank you|thanks)/i.test(q)){ $('ans').textContent = 'You are welcome, Engineer.'; return speak('You are welcome, Engineer.'); }
+  waiting = true; ack();                       // tell the user the question was heard
   // follow-ups ("how about Rig 3?") use the last answer's topic, rig and date for 3 minutes
   var ctx = (Date.now() - (S.ctxAt || 0) < 180000) ? S.ctx : {};
+  var done = function(){ awakeUntil = Date.now() + FOLLOW_SECS * 1000; setState('awake', 'Anything else?', 'Ask a follow-up, no need to say Hey Bonie'); };
   call({ pin: S.pin, text: q, rig: S.rig, ctx: ctx }).then(function(d){
     if (d.ok){ S.ctx = { topic: d.topic, rig: d.rig, date: d.date }; S.ctxAt = Date.now(); }
     var a = d.ok ? d.text : d.error;
-    $('ans').textContent = a;
-    speak(a, function(){ awakeUntil = Date.now() + FOLLOW_SECS * 1000; setState('awake', 'Anything else?', 'Ask a follow-up, no need to say Hey Bonie'); });
+    waiting = false; $('ans').textContent = a;
+    speak(a, done, true);                      // queued after the "one moment" line
   }).catch(function(){
     var a = 'Sorry, I could not reach the app. Please check your internet.';
-    $('ans').textContent = a; speak(a);
+    waiting = false; $('ans').textContent = a; speak(a, null, true);
   });
 }
 
