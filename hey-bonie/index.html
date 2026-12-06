@@ -93,6 +93,8 @@
       <button data-v="assistant" onclick="setVoice('assistant')">Assistant (British male)</button>
     </div>
     <div style="font-size:12px;color:var(--muted);margin:-6px 0 12px">Voice in use: <span id="vname">—</span></div>
+    <small>BRITISH VOICES ON THIS PHONE — TAP TO HEAR, THE ONE YOU TAP IS KEPT</small>
+    <div class="rigs" id="vlist" style="justify-content:flex-start;margin-bottom:12px"></div>
     <small>HOW THE ASSISTANT ADDRESSES YOU</small>
     <div class="rigs" id="addrs" style="justify-content:flex-start;margin-bottom:12px">
       <button data-a="sir" onclick="setAddr('sir')">Sir</button>
@@ -111,6 +113,7 @@
       <li>Watch the HEARD box: if words appear while you talk, Bonie is hearing you.</li>
       <li>After an answer you have 10 seconds to ask a follow-up without saying "Hey Bonie".</li>
       <li>You can also say just "Bonie, …".</li>
+      <li>More natural voices: Android Settings → Accessibility → Text-to-speech → Speech Services by Google → ⚙ → Install voice data → English (United Kingdom) → download and pick a male voice. Then reopen this page.</li>
     </ul>
   </div>
   <div class="row"><button class="btn sec" onclick="logout()">Sign out</button></div>
@@ -149,7 +152,7 @@ function showApp(d){
   $('who').textContent = 'Signed in as ' + d.name;
   $('rigs').innerHTML = S.rigs.map(function(r){ return '<button data-k="' + r.key + '">' + r.name + '</button>'; }).join('');
   [].forEach.call($('rigs').children, function(b){ b.onclick = function(){ S.rig = b.dataset.k; store('hb_rig', S.rig); paintRigs(); }; });
-  paintRigs(); paintLang(); paintVoice(); paintAddr(); pickVoice();
+  paintRigs(); paintLang(); paintVoice(); paintAddr(); pickVoice(); listVoices();
   $('login').classList.add('hidden'); $('appv').classList.remove('hidden');
 }
 function paintRigs(){ [].forEach.call($('rigs').children, function(b){ b.classList.toggle('on', b.dataset.k === S.rig); }); }
@@ -172,6 +175,7 @@ S.rig = recall('hb_rig') || 'r7';
 S.lang = recall('hb_lang') || 'en-PH';
 S.voice = recall('hb_voice2') || 'assistant';
 S.addr = recall('hb_addr') || 'sir';
+S.vname = recall('hb_vname') || '';
 function setLang(v){ S.lang = v; store('hb_lang', v); paintLang(); if (on) startRec(); }
 function paintLang(){ [].forEach.call(document.querySelectorAll('#langs button'), function(b){ b.classList.toggle('on', b.dataset.l === S.lang); }); }
 if (recall('hb_pin')) login(recall('hb_pin'));
@@ -181,19 +185,37 @@ if (recall('hb_pin')) login(recall('hb_pin'));
    butler-style AI voice; the phone can only use the voices installed on it). */
 var VOICES = {
   bonie:     { lang: 'en-US', rate: 1.0,  pitch: 1.05, re: /female|zira|samantha|karen|tessa|susan|victoria|fiona|serena|google us english|en-us-x-(sfg|tpc|iob|iog)/i, langRe: /^en/i },
-  assistant: { lang: 'en-GB', rate: 0.95, pitch: 0.85, re: /uk english male|daniel|arthur|george|oliver|ryan|malcolm|en-gb-x-(rjs|gbd|gbc)|\bmale\b/i, langRe: /^en[-_]gb/i }
+  assistant: { lang: 'en-GB', rate: 1.0,  pitch: 1.0, re: /natural|neural|online|ryan|thomas|oliver|arthur|daniel|george|en-gb-x-(rjs|gbd|gbc)|uk english male|\bmale\b/i, langRe: /^en[-_]gb/i }
 };
+function voiceScore(v){                       // higher = more natural sounding
+  var n = v.name;
+  return (/natural|neural|wavenet|studio|premium|enhanced/i.test(n) ? 50 : 0) + (/network|online/i.test(n) || v.localService === false ? 20 : 0) +
+         (/ryan|thomas|oliver|arthur|daniel|george|rjs|gbd|gbc|\bmale\b/i.test(n) && !/female/i.test(n) ? 10 : 0);
+}
 function pickVoice(){
   var V = VOICES[S.voice] || VOICES.bonie;
   var vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
-  var sameLang = vs.filter(function(v){ return V.langRe.test(v.lang); });
-  var en = vs.filter(function(v){ return /^en/i.test(v.lang); });
-  var hit = vs.filter(function(v){ return V.re.test(v.name) && !(S.voice === 'assistant' && /female/i.test(v.name)); })[0];
+  var chosen = S.vname && S.voice === 'assistant' ? vs.filter(function(v){ return v.name === S.vname; })[0] : null;
+  var hit = chosen || (S.voice === 'assistant'
+    ? vs.filter(function(v){ return V.langRe.test(v.lang) && !/female/i.test(v.name); }).sort(function(a, b){ return voiceScore(b) - voiceScore(a); })[0]
+    : vs.filter(function(v){ return /^en/i.test(v.lang) && V.re.test(v.name); })[0]);
   pickVoice.exact = !!hit;
-  var v = hit || sameLang.filter(function(v){ return !/female/i.test(v.name); })[0] || sameLang[0] || en[0] || null;
-  var el = document.getElementById('vname'); if (el) el.textContent = v ? v.name + (hit ? '' : ' (made deeper)') : 'phone default';
+  var en = vs.filter(function(v){ return /^en/i.test(v.lang); });
+  var v = hit || vs.filter(function(v){ return V.langRe.test(v.lang); })[0] || en[0] || null;
+  var el = document.getElementById('vname'); if (el) el.textContent = v ? v.name : 'phone default';
   return v;
 }
+/* list every British (and other English) voice on this phone so the user can hear and choose */
+function listVoices(){
+  var box = document.getElementById('vlist'); if (!box) return;
+  var vs = (speechSynthesis.getVoices() || []).filter(function(v){ return /^en[-_](gb|au|ie|nz|za|in)/i.test(v.lang) || /^en/i.test(v.lang) && /natural|neural|male/i.test(v.name); });
+  vs.sort(function(a, b){ return (/^en[-_]gb/i.test(b.lang) - /^en[-_]gb/i.test(a.lang)) || (voiceScore(b) - voiceScore(a)); });
+  if (!vs.length){ box.textContent = 'This phone has no British voices installed. See the tip below.'; return; }
+  box.innerHTML = vs.slice(0, 20).map(function(v, i){ return '<button data-i="' + i + '">' + v.name.replace(/[<>&"]/g, '') + ' · ' + v.lang + '</button>'; }).join('');
+  [].forEach.call(box.children, function(b){ b.onclick = function(){ var v = vs[+b.dataset.i]; S.vname = v.name; store('hb_vname', v.name); S.voice = 'assistant'; store('hb_voice2', 'assistant'); paintVoice(); paintVList(); testVoice(); }; });
+  paintVList();
+}
+function paintVList(){ var box = document.getElementById('vlist'); if (!box) return; var cur = (pickVoice() || {}).name; [].forEach.call(box.children, function(b){ b.classList.toggle('on', b.textContent.indexOf(cur + ' ·') === 0); }); }
 /* keep = add to what is already being said (used for "one moment…" then the answer) */
 var speakGen = 0, speakLeft = 0;              // counts lines still to be said, so the mic comes back only after the last one
 function speak(text, done, keep){
@@ -207,7 +229,7 @@ function speak(text, done, keep){
   var parts = String(text).match(/[^.!?]+[.!?]*/g) || [text], v = pickVoice();
   parts.forEach(function(p, i){
     var u = new SpeechSynthesisUtterance(p.trim()); u.lang = v ? v.lang : V.lang; u.rate = V.rate;
-    u.pitch = (S.voice === 'assistant' && !pickVoice.exact) ? 0.6 : V.pitch;   // no male voice on the phone: lower the pitch a lot
+    u.pitch = V.pitch;                                   // natural pitch: changing it makes voices sound robotic
     if (v) u.voice = v;
     if (i === parts.length - 1) u.onend = u.onerror = function(){
       if (gen !== speakGen) return;                     // stopped or replaced
@@ -255,7 +277,7 @@ function setAddr(v){ S.addr = v; store('hb_addr', v); paintAddr(); speak(line('w
 function paintAddr(){ [].forEach.call(document.querySelectorAll('#addrs button'), function(b){ b.classList.toggle('on', b.dataset.a === (S.addr || 'sir')); }); }
 function setVoice(v){ S.voice = v; store('hb_voice2', v); paintVoice(); testVoice(); }
 function paintVoice(){ [].forEach.call(document.querySelectorAll('#voices button'), function(b){ b.classList.toggle('on', b.dataset.v === S.voice); }); }
-if (window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = function(){ pickVoice(); }; }
+if (window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = function(){ pickVoice(); listVoices(); }; }
 
 /* ---------- beep when Bonie wakes up ---------- */
 function beep(){
