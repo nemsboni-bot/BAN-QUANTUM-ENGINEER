@@ -93,6 +93,13 @@
       <button data-v="assistant" onclick="setVoice('assistant')">Assistant (British male)</button>
     </div>
     <div style="font-size:12px;color:var(--muted);margin:-6px 0 12px">Voice in use: <span id="vname">—</span></div>
+    <small>HOW THE ASSISTANT ADDRESSES YOU</small>
+    <div class="rigs" id="addrs" style="justify-content:flex-start;margin-bottom:12px">
+      <button data-a="sir" onclick="setAddr('sir')">Sir</button>
+      <button data-a="ma'am" onclick="setAddr('ma\'am')">Ma'am</button>
+      <button data-a="Engineer" onclick="setAddr('Engineer')">Engineer</button>
+      <button data-a="none" onclick="setAddr('none')">No title</button>
+    </div>
     <small>ACCENT — PICK THE ONE BONIE UNDERSTANDS BEST</small>
     <div class="rigs" id="langs" style="justify-content:flex-start">
       <button data-l="en-PH" onclick="setLang('en-PH')">English (Philippines)</button>
@@ -130,7 +137,7 @@ function setState(cls, text, hint){ $('orb').className = cls; $('state').textCon
 
 /* ---------- live answers from the app ---------- */
 var API = 'https://script.google.com/macros/s/AKfycbwf2tjZ91Z_8VJ_4csadt5zJ0glMAvDS27v0GyPMrhDUhmEYc6xDqApChYEf_rP9Rde/exec';
-var S = { pin: '', rig: 'r7', rigs: [], ctx: {}, ctxAt: 0, lang: 'en-PH', voice: 'assistant' };
+var S = { pin: '', rig: 'r7', rigs: [], ctx: {}, ctxAt: 0, lang: 'en-PH', voice: 'assistant', addr: 'sir' };
 function store(k, v){ try{ v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); }catch(e){} }
 function recall(k){ try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
 function call(body){
@@ -142,7 +149,7 @@ function showApp(d){
   $('who').textContent = 'Signed in as ' + d.name;
   $('rigs').innerHTML = S.rigs.map(function(r){ return '<button data-k="' + r.key + '">' + r.name + '</button>'; }).join('');
   [].forEach.call($('rigs').children, function(b){ b.onclick = function(){ S.rig = b.dataset.k; store('hb_rig', S.rig); paintRigs(); }; });
-  paintRigs(); paintLang(); paintVoice(); pickVoice();
+  paintRigs(); paintLang(); paintVoice(); paintAddr(); pickVoice();
   $('login').classList.add('hidden'); $('appv').classList.remove('hidden');
 }
 function paintRigs(){ [].forEach.call($('rigs').children, function(b){ b.classList.toggle('on', b.dataset.k === S.rig); }); }
@@ -164,6 +171,7 @@ function autoStart(){
 S.rig = recall('hb_rig') || 'r7';
 S.lang = recall('hb_lang') || 'en-PH';
 S.voice = recall('hb_voice2') || 'assistant';
+S.addr = recall('hb_addr') || 'sir';
 function setLang(v){ S.lang = v; store('hb_lang', v); paintLang(); if (on) startRec(); }
 function paintLang(){ [].forEach.call(document.querySelectorAll('#langs button'), function(b){ b.classList.toggle('on', b.dataset.l === S.lang); }); }
 if (recall('hb_pin')) login(recall('hb_pin'));
@@ -211,15 +219,40 @@ function speak(text, done, keep){
   });
 }
 /* short "I got your question" lines, said at once while the app looks up the answer */
-var ACKS = ['One moment, Engineer. Checking the app.', 'Got it. Let me check.', 'Okay, searching now. Please wait a moment.',
-            'Right away. Pulling up the latest data.', 'Understood. Give me a second.', 'Checking that for you now.'];
-var waiting = false, lastAck = -1;
-function ack(){
-  var i; do { i = Math.floor(Math.random() * ACKS.length); } while (i === lastAck && ACKS.length > 1);
-  lastAck = i; $('ans').textContent = ACKS[i]; speak(ACKS[i]);
-}
-function stopTalk(){ speakGen++; speakLeft = 0; try{ speechSynthesis.cancel(); }catch(e){} talking = false; waiting = false; resumeListening(); }
-function testVoice(){ speak(S.voice === 'assistant' ? 'Good day, Engineer. All rig systems are online. How may I help?' : 'Hi, I am Bonie, your Thermaprime rig assistant.'); }
+/* What Bonie says around the answers. The male "assistant" voice has its own formal, butler-style manner. */
+function title(){ return S.addr === 'none' ? '' : (S.addr || 'sir'); }
+function T(s){ var t = title(); return s.replace(/\{t\}/g, t).replace(/,\s*\./g, '.').replace(/,\s*\?/g, '?').replace(/\s+([.?!,])/g, '$1').replace(/^\s*,\s*/, ''); }
+function cap(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
+var LINES = {
+  assistant: {
+    greet: function(){ var h = new Date().getHours(); var g = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+                       return pick([g + ', {t}. Rig systems are online. I am listening.', g + ', {t}. All rigs are reporting. How may I assist?', g + ', {t}. Standing by.']); },
+    wake:  ['Yes, {t}?', 'At your service, {t}.', 'Listening, {t}.', 'How may I help, {t}?'],
+    ack:   ['Right away, {t}. Checking the app.', 'One moment, {t}.', 'Very good, {t}. Pulling up the latest data.', 'Of course, {t}. Searching now.', 'Give me a second, {t}.', 'On it, {t}.'],
+    thanks:['My pleasure, {t}.', 'Always, {t}.', 'Happy to help, {t}.'],
+    noNet: 'My apologies, {t}. I cannot reach the app at the moment. Please check the connection.',
+    stop:  ['Going quiet, {t}.', 'Standing down, {t}.'],
+    test:  'Good day, {t}. All rig systems are online. How may I assist?'
+  },
+  bonie: {
+    greet: function(){ return 'Hi! I am listening. Say Hey Bonie, then your question.'; },
+    wake:  ['Yes?', 'I am listening.'],
+    ack:   ['One moment, Engineer. Checking the app.', 'Got it. Let me check.', 'Okay, searching now. Please wait a moment.', 'Right away. Pulling up the latest data.', 'Understood. Give me a second.', 'Checking that for you now.'],
+    thanks:['You are welcome, Engineer.'],
+    noNet: 'Sorry, I could not reach the app. Please check your internet.',
+    stop:  ['Okay, I will stop listening.'],
+    test:  'Hi, I am Bonie, your Thermaprime rig assistant.'
+  }
+};
+function L(){ return LINES[S.voice] || LINES.bonie; }
+var lastPick = {};
+function pick(arr){ var i, k = arr[0]; do { i = Math.floor(Math.random() * arr.length); } while (arr.length > 1 && lastPick[k] === i); lastPick[k] = i; return arr[i]; }
+function line(kind){ var x = L()[kind]; return cap(T(typeof x === 'function' ? x() : Array.isArray(x) ? pick(x) : x)); }
+var waiting = false;
+function ack(){ var a = line('ack'); $('ans').textContent = a; speak(a); }
+function testVoice(){ speak(line('test')); }
+function setAddr(v){ S.addr = v; store('hb_addr', v); paintAddr(); speak(line('wake')); }
+function paintAddr(){ [].forEach.call(document.querySelectorAll('#addrs button'), function(b){ b.classList.toggle('on', b.dataset.a === (S.addr || 'sir')); }); }
 function setVoice(v){ S.voice = v; store('hb_voice2', v); paintVoice(); testVoice(); }
 function paintVoice(){ [].forEach.call(document.querySelectorAll('#voices button'), function(b){ b.classList.toggle('on', b.dataset.v === S.voice); }); }
 if (window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = function(){ pickVoice(); }; }
@@ -244,8 +277,8 @@ function handle(alts){
     if (m){
       var q = alts[i].slice(m.index + m[0].length).replace(/^[\s,.!?]+/, '');
       if (q.length > 3) return reply(q);
-      awakeUntil = now + AWAKE_SECS * 1000; beep();
-      setState('awake', 'Yes? I\'m listening…', 'Ask your question now');
+      var w = line('wake'); $('ans').textContent = w;
+      speak(w, function(){ awakeUntil = Date.now() + AWAKE_SECS * 1000; setState('awake', w, 'Ask your question now'); });
       return;
     }
   }
@@ -260,18 +293,18 @@ function heardLive(text){                 // shows what Bonie is catching while 
 }
 function reply(q){
   setState('think', 'Checking the app…');
-  if (/^\s*(thank you|thanks)/i.test(q)){ $('ans').textContent = 'You are welcome, Engineer.'; return speak('You are welcome, Engineer.'); }
+  if (/^\s*(thank you|thanks|salamat)/i.test(q)){ var ty = line('thanks'); $('ans').textContent = ty; return speak(ty); }
   waiting = true; ack();                       // tell the user the question was heard
   // follow-ups ("how about Rig 3?") use the last answer's topic, rig and date for 3 minutes
   var ctx = (Date.now() - (S.ctxAt || 0) < 180000) ? S.ctx : {};
-  var done = function(){ awakeUntil = Date.now() + FOLLOW_SECS * 1000; setState('awake', 'Anything else?', 'Ask a follow-up, no need to say Hey Bonie'); };
+  var done = function(){ awakeUntil = Date.now() + FOLLOW_SECS * 1000; setState('awake', S.voice === 'assistant' ? T('Anything else, {t}?') : 'Anything else?', 'Ask a follow-up, no need to say Hey Bonie'); };
   call({ pin: S.pin, text: q, rig: S.rig, ctx: ctx }).then(function(d){
     if (d.ok){ S.ctx = { topic: d.topic, rig: d.rig, date: d.date }; S.ctxAt = Date.now(); }
     var a = d.ok ? d.text : d.error;
     waiting = false; $('ans').textContent = a;
     speak(a, done, true);                      // queued after the "one moment" line
   }).catch(function(){
-    var a = 'Sorry, I could not reach the app. Please check your internet.';
+    var a = line('noNet');
     waiting = false; $('ans').textContent = a; speak(a, null, true);
   });
 }
@@ -313,7 +346,7 @@ document.addEventListener('visibilitychange', function(){ if (document.visibilit
 function toggle(){
   if (!SR){ setState('idle', 'Voice not supported here', 'Open this page in Chrome on Android.'); return; }
   on = !on;
-  if (on){ keepScreenOn(); beep(); startRec(); $('orb').textContent = 'Bonie'; }
+  if (on){ keepScreenOn(); startRec(); $('orb').textContent = 'Bonie'; var g = line('greet'); $('ans').textContent = g; speak(g); }   // start the mic inside the tap (needed the first time), then greet
   else { pauseListening(); try{ wakeLock && wakeLock.release(); }catch(e){} $('orb').textContent = 'Tap to start';
          setState('idle', 'Not listening', 'Tap the circle to start again'); }
 }
