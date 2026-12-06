@@ -90,9 +90,14 @@
     <small>BONIE'S VOICE</small>
     <div class="rigs" id="voices" style="justify-content:flex-start;margin-bottom:12px">
       <button data-v="bonie" onclick="setVoice('bonie')">Bonie (female)</button>
+      <button data-v="cloud" id="vcloud" class="hidden" onclick="setVoice('cloud')">Google natural (British male)</button>
       <button data-v="assistant" onclick="setVoice('assistant')">Assistant (British male)</button>
     </div>
     <div style="font-size:12px;color:var(--muted);margin:-6px 0 12px">Voice in use: <span id="vname">—</span></div>
+    <div id="cbox" class="hidden">
+      <small>GOOGLE NATURAL VOICES — TAP TO HEAR, THE ONE YOU TAP IS KEPT</small>
+      <div class="rigs" id="clist" style="justify-content:flex-start;margin-bottom:12px">Loading…</div>
+    </div>
     <small>BRITISH VOICES ON THIS PHONE — TAP TO HEAR, THE ONE YOU TAP IS KEPT</small>
     <div class="rigs" id="vlist" style="justify-content:flex-start;margin-bottom:12px"></div>
     <small>HOW THE ASSISTANT ADDRESSES YOU</small>
@@ -152,7 +157,8 @@ function showApp(d){
   $('who').textContent = 'Signed in as ' + d.name;
   $('rigs').innerHTML = S.rigs.map(function(r){ return '<button data-k="' + r.key + '">' + r.name + '</button>'; }).join('');
   [].forEach.call($('rigs').children, function(b){ b.onclick = function(){ S.rig = b.dataset.k; store('hb_rig', S.rig); paintRigs(); }; });
-  paintRigs(); paintLang(); paintVoice(); paintAddr(); pickVoice(); listVoices();
+  S.cloud = !!d.cloudVoice; if (S.cloud && !recall('hb_voice2')) S.voice = 'cloud'; if (!S.cloud && S.voice === 'cloud') S.voice = 'assistant';
+  paintRigs(); paintLang(); paintVoice(); paintAddr(); pickVoice(); listVoices(); cloudSetup();
   $('login').classList.add('hidden'); $('appv').classList.remove('hidden');
 }
 function paintRigs(){ [].forEach.call($('rigs').children, function(b){ b.classList.toggle('on', b.dataset.k === S.rig); }); }
@@ -176,6 +182,7 @@ S.lang = recall('hb_lang') || 'en-PH';
 S.voice = recall('hb_voice2') || 'assistant';
 S.addr = recall('hb_addr') || 'sir';
 S.vname = recall('hb_vname') || '';
+S.cvoice = recall('hb_cvoice') || ''; S.cloud = false;
 function setLang(v){ S.lang = v; store('hb_lang', v); paintLang(); if (on) startRec(); }
 function paintLang(){ [].forEach.call(document.querySelectorAll('#langs button'), function(b){ b.classList.toggle('on', b.dataset.l === S.lang); }); }
 if (recall('hb_pin')) login(recall('hb_pin'));
@@ -193,10 +200,10 @@ function voiceScore(v){                       // higher = more natural sounding
          (/ryan|thomas|oliver|arthur|daniel|george|rjs|gbd|gbc|\bmale\b/i.test(n) && !/female/i.test(n) ? 10 : 0);
 }
 function pickVoice(){
-  var V = VOICES[S.voice] || VOICES.bonie;
+  var V = VOICES[male() ? 'assistant' : 'bonie'];
   var vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
-  var chosen = S.vname && S.voice === 'assistant' ? vs.filter(function(v){ return v.name === S.vname; })[0] : null;
-  var hit = chosen || (S.voice === 'assistant'
+  var chosen = S.vname && male() ? vs.filter(function(v){ return v.name === S.vname; })[0] : null;
+  var hit = chosen || (male()
     ? vs.filter(function(v){ return V.langRe.test(v.lang) && !/female/i.test(v.name); }).sort(function(a, b){ return voiceScore(b) - voiceScore(a); })[0]
     : vs.filter(function(v){ return /^en/i.test(v.lang) && V.re.test(v.name); })[0]);
   pickVoice.exact = !!hit;
@@ -218,14 +225,34 @@ function listVoices(){
 function paintVList(){ var box = document.getElementById('vlist'); if (!box) return; var cur = (pickVoice() || {}).name; [].forEach.call(box.children, function(b){ b.classList.toggle('on', b.textContent.indexOf(cur + ' ·') === 0); }); }
 /* keep = add to what is already being said (used for "one moment…" then the answer) */
 var speakGen = 0, speakLeft = 0;              // counts lines still to be said, so the mic comes back only after the last one
-function speak(text, done, keep){
-  if (!window.speechSynthesis){ done && done(); return; }
-  if (!keep || !talking){ speechSynthesis.cancel(); speakGen++; speakLeft = 0; }
+var clips = {}, aq = [], curAudio = null;     // Google Cloud voice: pre-loaded short lines and the play queue
+function stopAudio(){ aq = []; if (curAudio){ try{ curAudio.pause(); }catch(e){} curAudio = null; } }
+function nextAudio(){
+  if (curAudio || !aq.length) return;
+  if (window.speechSynthesis && speechSynthesis.speaking){ setTimeout(nextAudio, 150); return; }   // let a phone-voice line finish first
+  var it = aq.shift();
+  if (it.gen !== speakGen) return nextAudio();
+  var a = new Audio('data:audio/mpeg;base64,' + it.b); curAudio = a;
+  var fin = function(){
+    if (curAudio !== a) return; curAudio = null;
+    if (it.gen !== speakGen) return;
+    it.done && it.done();
+    if (--speakLeft > 0){ nextAudio(); return; }
+    talking = false; if (!waiting) resumeListening();
+  };
+  a.onended = fin; a.onerror = fin; a.play().catch(fin);
+}
+function stopTalk(){ speakGen++; speakLeft = 0; stopAudio(); try{ speechSynthesis.cancel(); }catch(e){} talking = false; waiting = false; resumeListening(); }
+function speak(text, done, keep, audio){
+  if (!window.speechSynthesis && S.voice !== 'cloud'){ done && done(); return; }
+  if (!keep || !talking){ try{ speechSynthesis.cancel(); }catch(e){} stopAudio(); speakGen++; speakLeft = 0; }
   var gen = speakGen; speakLeft++;
   talking = true;
   pauseListening();                                     // so Bonie does not hear herself
   setState('talk', 'Bonie is talking…');
-  var V = VOICES[S.voice] || VOICES.bonie;
+  var b = S.voice === 'cloud' && S.cloud ? (audio || clips[text]) : '';
+  if (b){ aq.push({ b: b, gen: gen, done: done }); nextAudio(); return; }   // natural Google voice
+  var V = VOICES[male() ? 'assistant' : 'bonie'];
   var parts = String(text).match(/[^.!?]+[.!?]*/g) || [text], v = pickVoice();
   parts.forEach(function(p, i){
     var u = new SpeechSynthesisUtterance(p.trim()); u.lang = v ? v.lang : V.lang; u.rate = V.rate;
@@ -247,8 +274,7 @@ function T(s){ var t = title(); return s.replace(/\{t\}/g, t).replace(/,\s*\./g,
 function cap(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
 var LINES = {
   assistant: {
-    greet: function(){ var h = new Date().getHours(); var g = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-                       return pick([g + ', {t}. Rig systems are online. I am listening.', g + ', {t}. All rigs are reporting. How may I assist?', g + ', {t}. Standing by.']); },
+    greet: function(){ return pick(greetList()); },
     wake:  ['Yes, {t}?', 'At your service, {t}.', 'Listening, {t}.', 'How may I help, {t}?'],
     ack:   ['Right away, {t}. Checking the app.', 'One moment, {t}.', 'Very good, {t}. Pulling up the latest data.', 'Of course, {t}. Searching now.', 'Give me a second, {t}.', 'On it, {t}.'],
     thanks:['My pleasure, {t}.', 'Always, {t}.', 'Happy to help, {t}.'],
@@ -266,17 +292,48 @@ var LINES = {
     test:  'Hi, I am Bonie, your Thermaprime rig assistant.'
   }
 };
-function L(){ return LINES[S.voice] || LINES.bonie; }
+function L(){ return LINES[S.voice === 'cloud' ? 'assistant' : S.voice] || LINES.bonie; }
+function male(){ return S.voice === 'assistant' || S.voice === 'cloud'; }
+function greetList(){ var h = new Date().getHours(); var g = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  return [g + ', {t}. Rig systems are online. I am listening.', g + ', {t}. All rigs are reporting. How may I assist?', g + ', {t}. Standing by.']; }
 var lastPick = {};
 function pick(arr){ var i, k = arr[0]; do { i = Math.floor(Math.random() * arr.length); } while (arr.length > 1 && lastPick[k] === i); lastPick[k] = i; return arr[i]; }
 function line(kind){ var x = L()[kind]; return cap(T(typeof x === 'function' ? x() : Array.isArray(x) ? pick(x) : x)); }
 var waiting = false;
 function ack(){ var a = line('ack'); $('ans').textContent = a; speak(a); }
 function testVoice(){ speak(line('test')); }
-function setAddr(v){ S.addr = v; store('hb_addr', v); paintAddr(); speak(line('wake')); }
+function setAddr(v){ S.addr = v; store('hb_addr', v); paintAddr(); preload(function(){ speak(line('wake')); }); }
 function paintAddr(){ [].forEach.call(document.querySelectorAll('#addrs button'), function(b){ b.classList.toggle('on', b.dataset.a === (S.addr || 'sir')); }); }
-function setVoice(v){ S.voice = v; store('hb_voice2', v); paintVoice(); testVoice(); }
-function paintVoice(){ [].forEach.call(document.querySelectorAll('#voices button'), function(b){ b.classList.toggle('on', b.dataset.v === S.voice); }); }
+function setVoice(v){ S.voice = v; store('hb_voice2', v); paintVoice(); if (v === 'cloud') preload(testVoice); else testVoice(); }
+/* ---------- Google Cloud natural voices ---------- */
+function cloudSetup(){
+  var box = $('cbox'); if (!box) return;
+  box.classList.toggle('hidden', !S.cloud); if (!S.cloud) return;
+  call({ action: 'ttsVoices', pin: S.pin }).then(function(d){
+    var vs = (d.voices || []).filter(function(v){ return v.gender === 'male'; }).slice(0, 14);
+    if (!vs.length){ $('clist').textContent = 'No Google voices available.'; return; }
+    if (!S.cvoice || !vs.some(function(v){ return v.name === S.cvoice; })) S.cvoice = vs[0].name;
+    $('clist').innerHTML = vs.map(function(v){ return '<button data-n="' + v.name + '">' + v.name.replace(/^en-GB-/, '').replace('Chirp3-HD-', '') + (/Chirp3/.test(v.name) ? ' · HD' : '') + '</button>'; }).join('');
+    [].forEach.call($('clist').children, function(b){ b.onclick = function(){ S.cvoice = b.dataset.n; store('hb_cvoice', S.cvoice); S.voice = 'cloud'; store('hb_voice2', 'cloud'); paintVoice(); paintCList(); preload(testVoice); }; });
+    paintCList(); if (S.voice === 'cloud') preload();
+  }).catch(function(){});
+}
+function paintCList(){ [].forEach.call(($('clist') || {}).children || [], function(b){ b.classList.toggle('on', b.dataset.n === S.cvoice); }); }
+/* the short lines are made once and kept, so "Yes, sir?" plays instantly */
+function preload(then){
+  if (!S.cloud || !S.cvoice){ then && then(); return; }
+  var A = LINES.assistant, lines = [];
+  ['wake', 'ack', 'thanks', 'stop'].forEach(function(k){ A[k].forEach(function(x){ lines.push(cap(T(x))); }); });
+  lines.push(cap(T(A.noNet)), cap(T(A.test)), T('Anything else, {t}?'));
+  greetList().forEach(function(x){ lines.push(cap(T(x))); });
+  var want = lines.filter(function(t){ return !clips[S.cvoice + '|' + t]; });
+  var map = function(){ lines.forEach(function(t){ clips[t] = clips[S.cvoice + '|' + t] || ''; }); then && then(); };
+  if (!want.length) return map();
+  call({ action: 'tts', pin: S.pin, voice: S.cvoice, lines: want }).then(function(d){
+    (d.audio || []).forEach(function(b, i){ if (b) clips[S.cvoice + '|' + want[i]] = b; }); map();
+  }).catch(map);
+}
+function paintVoice(){ var c = $('vcloud'); if (c) c.classList.toggle('hidden', !S.cloud); [].forEach.call(document.querySelectorAll('#voices button'), function(b){ b.classList.toggle('on', b.dataset.v === S.voice); }); }
 if (window.speechSynthesis){ speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = function(){ pickVoice(); listVoices(); }; }
 
 /* ---------- beep when Bonie wakes up ---------- */
@@ -319,12 +376,12 @@ function reply(q){
   waiting = true; ack();                       // tell the user the question was heard
   // follow-ups ("how about Rig 3?") use the last answer's topic, rig and date for 3 minutes
   var ctx = (Date.now() - (S.ctxAt || 0) < 180000) ? S.ctx : {};
-  var done = function(){ awakeUntil = Date.now() + FOLLOW_SECS * 1000; setState('awake', S.voice === 'assistant' ? T('Anything else, {t}?') : 'Anything else?', 'Ask a follow-up, no need to say Hey Bonie'); };
-  call({ pin: S.pin, text: q, rig: S.rig, ctx: ctx }).then(function(d){
+  var done = function(){ awakeUntil = Date.now() + FOLLOW_SECS * 1000; setState('awake', male() ? T('Anything else, {t}?') : 'Anything else?', 'Ask a follow-up, no need to say Hey Bonie'); };
+  call({ pin: S.pin, text: q, rig: S.rig, ctx: ctx, voice: S.voice === 'cloud' && S.cloud ? S.cvoice : '' }).then(function(d){
     if (d.ok){ S.ctx = { topic: d.topic, rig: d.rig, date: d.date }; S.ctxAt = Date.now(); }
     var a = d.ok ? d.text : d.error;
     waiting = false; $('ans').textContent = a;
-    speak(a, done, true);                      // queued after the "one moment" line
+    speak(a, done, true, d.audio);             // queued after the "one moment" line
   }).catch(function(){
     var a = line('noNet');
     waiting = false; $('ans').textContent = a; speak(a, null, true);
