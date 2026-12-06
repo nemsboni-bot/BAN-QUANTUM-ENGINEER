@@ -100,7 +100,7 @@ function $(id){ return document.getElementById(id); }
 function setState(cls, text, hint){ $('orb').className = cls; $('state').textContent = text; if (hint !== undefined) $('hint').textContent = hint; }
 
 /* ---------- live answers from the app ---------- */
-var API = 'https://script.google.com/macros/s/AKfycbzhv3dT0cQbonWRmL8KjABrLzix3DZxnyiGqjNHvuOiRjb1jXAav0JQ2EuglcBBab2D/exec';
+var API = 'https://script.google.com/macros/s/AKfycbwf2tjZ91Z_8VJ_4csadt5zJ0glMAvDS27v0GyPMrhDUhmEYc6xDqApChYEf_rP9Rde/exec';
 var S = { pin: '', rig: 'r7', rigs: [] };
 function store(k, v){ try{ v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); }catch(e){} }
 function recall(k){ try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
