@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <meta name="theme-color" content="#0f3d5e">
-<title>Hey Bonie · Thermaprime Rigs (sample)</title>
+<title>Hey Bonie · Thermaprime Rigs</title>
 <style>
   :root{--brand:#0f3d5e;--brand2:#1b6aa5;--gold:#f4b400;--bg:#f3f5f8;--card:#fff;--ink:#14212e;--muted:#6b7a88;--line:#e2e7ec}
   @media (prefers-color-scheme:dark){:root{--bg:#0e141b;--card:#18212b;--ink:#e8edf2;--muted:#93a1ae;--line:#26323e;--brand:#123b59}}
@@ -35,15 +35,31 @@
   .btn{flex:1;border:0;border-radius:10px;padding:11px;font-size:14px;font-weight:600;background:var(--brand2);color:#fff}
   .btn.sec{background:var(--card);color:var(--ink);border:1px solid var(--line)}
   ul{margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.7}
+  .login{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:20px;text-align:center}
+  .login input{width:100%;font-size:22px;letter-spacing:.3em;text-align:center;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin:12px 0}
+  #lerr{color:#c0392b;font-size:13px;min-height:18px}
+  .rigs{display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap}
+  .rigs button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:18px;padding:7px 14px;font-size:13px}
+  .rigs button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .hidden{display:none!important}
   .foot{font-size:11px;color:var(--muted);text-align:center;margin:18px 0 8px}
 </style>
 </head>
 <body>
 <header>
-  <div class="t">Hey Bonie <span class="tag">SAMPLE</span></div>
-  <div class="s">Thermaprime Rigs · voice assistant test</div>
+  <div class="t">Hey Bonie</div>
+  <div class="s" id="who">Thermaprime Rigs · voice assistant</div>
 </header>
 <main>
+  <div class="login" id="login">
+    <b>Sign in with your app PIN</b>
+    <div style="font-size:12px;color:var(--muted);margin-top:4px">Same PIN as the Thermaprime Rigs app. Asked once on this phone.</div>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" onkeydown="if(event.key==='Enter')login()">
+    <div id="lerr"></div>
+    <button class="btn" style="width:100%" onclick="login()">Sign in</button>
+  </div>
+  <div id="appv" class="hidden">
+  <div class="rigs" id="rigs"></div>
   <div class="orbwrap">
     <button id="orb" class="idle" onclick="toggle()">Tap to start</button>
     <div id="state">Not listening</div>
@@ -63,17 +79,19 @@
     <ul>
       <li>"Hey Bonie, what is the update of the Rig 7 DDR?"</li>
       <li>"Hey Bonie, tubular status for Rig 7"</li>
-      <li>"Hey Bonie, how many people on Rig 1?"</li>
+      <li>"Hi Bonie, how many people on Rig 1?"</li>
       <li>"Hey Bonie" … (wait for the beep) … "Rig 3 update"</li>
     </ul>
   </div>
-  <div class="foot">Sample answers only — not connected to the app yet. Keep the screen on while testing.</div>
+  <div class="row"><button class="btn sec" onclick="logout()">Sign out</button></div>
+  </div>
+  <div class="foot">Answers come live from the Thermaprime Rigs app, with your own access rights. Keep the screen on.</div>
 </main>
 
 <script>
 /* ---------- settings ---------- */
 // Ways the phone may write "Bonie" when it hears it
-var WAKE = /\b(hey|hi|okay|ok|hay|a)\s*,?\s*(bonie|bonnie|boni|bony|bonny|bunny|boney|bunie|bonie's|ronnie|connie)\b/i;
+var WAKE = /\b(hey|hi|hii|high|hai|hay|okay|ok)[\s,.!]*(bonie|bonnie|boni|bony|bonny|bunny|boney|bunie|bonnie's|bonie's|ronnie|connie|bonita)\b/i;
 var AWAKE_SECS = 8;            // after "Hey Bonie" alone, Bonie waits this long for the question
 
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -81,25 +99,35 @@ var rec = null, on = false, awakeUntil = 0, talking = false, wakeLock = null;
 function $(id){ return document.getElementById(id); }
 function setState(cls, text, hint){ $('orb').className = cls; $('state').textContent = text; if (hint !== undefined) $('hint').textContent = hint; }
 
-/* ---------- sample answers (the real version asks the app) ---------- */
-function rigOf(q){
-  var m = /rig\s*(?:number\s*)?(\d|one|three|seven|two|nine)/i.exec(q);
-  if (!m) return '7';
-  return ({one:'1',two:'2',three:'3',seven:'7',nine:'9'})[m[1].toLowerCase()] || m[1];
+/* ---------- live answers from the app ---------- */
+var API = 'https://script.google.com/macros/s/AKfycbzhv3dT0cQbonWRmL8KjABrLzix3DZxnyiGqjNHvuOiRjb1jXAav0JQ2EuglcBBab2D/exec';
+var S = { pin: '', rig: 'r7', rigs: [] };
+function store(k, v){ try{ v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); }catch(e){} }
+function recall(k){ try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
+function call(body){
+  return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+    .then(function(r){ return r.json(); });
 }
-function answer(q){
-  var r = rigOf(q), s = q.toLowerCase();
-  if (/tubular|drill pipe|collar|hwdp|inventory|joints?/.test(s))
-    return 'Rig ' + r + ' tubulars, sample data. 180 joints of drill pipe, 30 joints of heavy weight drill pipe, and 12 drill collars. 8 joints for inspection and 3 rejected.';
-  if (/manpower|people|crew|pob|on board|personnel/.test(s))
-    return 'Rig ' + r + ', sample data. 46 persons on board today. 10 drilling crew, 6 mechanical and electrical, and 4 in operations.';
-  if (/ddr|update|status|depth|drilling|operation|report|progress/.test(s))
-    return 'Rig ' + r + ', sample DDR for today. Current status: drilling, day 12. Present depth is 1,250 meters, 150 meters made in the last 24 hours. ' +
-           'Present operation: drilling the 12 and a quarter inch hole. No downtime reported. Next plan: drill ahead to the casing point.';
-  if (/thank/.test(s)) return 'You are welcome, Engineer.';
-  if (/help|what can/.test(s)) return 'You can ask me for a rig DDR update, tubular status, or manpower on board. Just say Hey Bonie first.';
-  return 'Sorry, I did not get that. Try: Hey Bonie, what is the update of the Rig 7 DDR.';
+function showApp(d){
+  S.rigs = d.rigs || []; if (!S.rigs.some(function(r){ return r.key === S.rig; })) S.rig = (S.rigs[0] || {}).key || 'r7';
+  $('who').textContent = 'Signed in as ' + d.name;
+  $('rigs').innerHTML = S.rigs.map(function(r){ return '<button data-k="' + r.key + '">' + r.name + '</button>'; }).join('');
+  [].forEach.call($('rigs').children, function(b){ b.onclick = function(){ S.rig = b.dataset.k; store('hb_rig', S.rig); paintRigs(); }; });
+  paintRigs();
+  $('login').classList.add('hidden'); $('appv').classList.remove('hidden');
 }
+function paintRigs(){ [].forEach.call($('rigs').children, function(b){ b.classList.toggle('on', b.dataset.k === S.rig); }); }
+function login(pin){
+  pin = pin || $('pin').value.trim(); if (!pin) return;
+  $('lerr').textContent = 'Signing in…';
+  call({ action: 'login', pin: pin }).then(function(d){
+    if (!d.ok){ $('lerr').textContent = d.error; store('hb_pin', null); $('login').classList.remove('hidden'); $('appv').classList.add('hidden'); return; }
+    S.pin = pin; store('hb_pin', pin); $('lerr').textContent = ''; showApp(d);
+  }).catch(function(){ $('lerr').textContent = 'No connection to the app. Check your internet and try again.'; });
+}
+function logout(){ if (on) toggle(); store('hb_pin', null); S.pin = ''; $('pin').value = ''; $('appv').classList.add('hidden'); $('login').classList.remove('hidden'); $('who').textContent = 'Thermaprime Rigs · voice assistant'; }
+S.rig = recall('hb_rig') || 'r7';
+if (recall('hb_pin')) login(recall('hb_pin'));
 
 /* ---------- voice out (female voice when the phone has one) ---------- */
 function pickVoice(){
@@ -150,10 +178,15 @@ function handle(text){
   // anything without "Hey Bonie" is ignored
 }
 function reply(q){
-  setState('think', 'Checking…');
-  var a = answer(q);
-  $('ans').textContent = a;
-  setTimeout(function(){ speak(a); }, 250);
+  setState('think', 'Checking the app…');
+  if (/^\s*(thank you|thanks)/i.test(q)){ $('ans').textContent = 'You are welcome, Engineer.'; return speak('You are welcome, Engineer.'); }
+  call({ pin: S.pin, text: q, rig: S.rig }).then(function(d){
+    var a = d.ok ? d.text : d.error;
+    $('ans').textContent = a; speak(a);
+  }).catch(function(){
+    var a = 'Sorry, I could not reach the app. Please check your internet.';
+    $('ans').textContent = a; speak(a);
+  });
 }
 
 function startRec(){
